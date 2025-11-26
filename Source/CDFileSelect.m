@@ -24,7 +24,7 @@
 }
 
 - (void) createControl {
-    [self createControl];
+    [super createControl];
 
     // Check file existance.
     if (self.file && !self.file.isBlank && ![self.fileManager fileExistsAtPath:self.file]) {
@@ -55,7 +55,7 @@
     }
 
     NSInteger result = [openPanel runModal];
-    if (result == NSFileHandlingPanelOKButton) {
+    if (result == NSModalResponseOK) {
         NSMutableArray *files = @[].mutableCopy;
         NSEnumerator *en = [openPanel.URLs objectEnumerator];
         NSURL *url;
