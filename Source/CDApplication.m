@@ -18,12 +18,13 @@
 #import "CDSlider.h"
 #import "CDTextbox.h"
 #import "CDUsage.h"
+#import "CDForm.h"
 
 @implementation CDApplication
 
 #pragma mark - Properties
 - (NSString *) baseUrl {
-    return @"https://cocoadialog.com";
+    return @"https://github.com/jwsmite/cocoadialog";
 }
 
 - (NSString *) name {
@@ -64,6 +65,7 @@
              @"dropdown",
              @"input",
              @"msgbox",
+             @"form",
              @"radio",
              @"progressbar",
              @"slider",
@@ -107,12 +109,41 @@
     // Instantiate shared instances before anything else.
     _terminal = [CDTerminal sharedInstance];
 
+    // CHECK FOR HELP EARLY - BUT ONLY IF NO CONTROL SPECIFIED
+    NSArray *args = self.terminal.arguments;
+
+    // Only show general help if there's no control name at all
+    BOOL hasControlName = NO;
+    for (NSString *arg in args) {
+        if (![arg hasPrefix:@"-"] && ![arg isEqualToString:@"help"]) {
+            hasControlName = YES;
+            break;
+        }
+    }
+
+    if (args.count == 0 || 
+        ([args containsObject:@"help"] && !hasControlName) ||
+        ([args containsObject:@"--help"] && !hasControlName) ||
+        ([args containsObject:@"-h"] && !hasControlName)) {
+        [[CDUsage usage] showUsage];
+        exit(0);
+    }
+
+    // CHECK FOR VERSION EARLY
+    if ([args containsObject:@"version"] || 
+        [args containsObject:@"--version"] || 
+        [args containsObject:@"-v"]) {
+        [self.terminal writeLine:self.version];
+        exit(0);
+    }
+
     // Retrieve the control name and class based on terminal arguments.
     NSString *controlName = [self controlName];
     Class controlClass = [self controlClassForName:controlName];
 
     // Retrieve all the available options for the control and process the terminal arguments.
     _options = [controlClass availableOptions].processTerminalArguments();
+    
 
     // Show a warning if the control was deprecated.
     if (deprecatedFrom && deprecatedTo) {
@@ -147,7 +178,10 @@
         self.terminal.error(@"Unknown control: %@\n", controlName.doubleQuote, nil).exit(CDTerminalExitCodeControlUnknown);
     }
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     [[NSUserNotificationCenter defaultUserNotificationCenter] setDelegate:self];
+#pragma clang diagnostic pop
 
     self.terminal.verbose(@"Initiating control: %@", self.control.name.doubleQuote, nil);
 
@@ -161,6 +195,7 @@
 
     // Warn about unknown options.
     NSArray *unknown = [self.control.options unknownOptions].sortedAlphabetically;
+
     if (unknown.count) {
         for (NSString *name in unknown) {
             self.terminal.warning(NSLocalizedString(@"WARNING_UNKNOWN_OPTION".localized, nil), name.optionFormat, nil);
@@ -174,33 +209,29 @@
 
     // Validate minimum and maximum values were provided.
     for (NSString *name in self.control.options) {
+        
         CDOption *option = self.control.options[name];
         if (option.wasProvided) {
-            if (option.values.filterEmpty.count < option.minimumValues.unsignedIntegerValue) {
+            
+            // Don't filter values for validation - use raw count
+            NSUInteger valueCount = option.values.count;
+            NSUInteger min = option.minimumValues.unsignedIntegerValue;
+            NSUInteger max = option.maximumValues.unsignedIntegerValue;
+            
+            // Skip validation for flag options (min=0, max=1, typically booleans)
+            if (min == 0 && max == 1) {
+                continue;
+            }
+            
+            if (valueCount < min) {
                 self.terminal.error(@"The %@ control requires a minimum of %@ values for the %@ option.", self.control.name.doubleQuote, option.minimumValues, name.optionFormat, nil).exit(CDTerminalExitCodeOptionInvalid);
             }
-            if (option.maximumValues.unsignedIntegerValue && option.values.filterEmpty.count > option.maximumValues.unsignedIntegerValue) {
+            if (max && valueCount > max) {
                 self.terminal.error(@"The %@ control is limited to a maximum of %@ values for the %@ option.", self.control.name.doubleQuote, option.maximumValues, name.optionFormat, nil).exit(CDTerminalExitCodeOptionInvalid);
             }
         }
     }
 
-    // Validate control option requirements.
-    NSMutableArray *missingOptions = [NSMutableArray array];
-    NSDictionary *required = self.control.options.requiredOptions;
-    if (required.count) {
-        for (NSString *name in required) {
-            if (!self.control.options[name].wasProvided) {
-                [missingOptions addObject:name];
-            }
-        }
-    }
-    if (missingOptions.count) {
-        NSString *missing = [[missingOptions.sortedAlphabetically prependStringsWith:@"--"] componentsJoinedByString:@", "];
-        self.terminal.error(@"The %@ control requires the following options: %@", self.control.name.doubleQuote, missing, nil).exit(CDTerminalExitCodeOptionRequired);
-    }
-
-    // Create the control.
     [self.control createControl];
 
     // Bring application into focus.
@@ -295,6 +326,7 @@
              @"save": [CDFileSave class],
              @"input": [CDInputbox class],
              @"msgbox": [CDDialog class],
+             @"form": [CDForm class],
              @"progressbar": [CDProgressbar class],
              @"radio": [CDRadio class],
              @"slider": [CDSlider class],
@@ -319,7 +351,7 @@
     NSString *controlName = nil;
     NSMutableArray <NSString*>* args = self.terminal.arguments;
     NSArray *controls = [CDApplication availableControls];
-
+        
     // Attempt to find an exact match with a currently supported control.
     for (NSUInteger i = 0; i < args.count; i++) {
         if ([controls containsObject:args[i]]) {
@@ -409,3 +441,4 @@
 }
 
 @end
+
