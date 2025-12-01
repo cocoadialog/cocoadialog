@@ -130,6 +130,35 @@
         [self.panel removeSubview:self.controlView movingAttribute:NSLayoutAttributeTop to:self.timeoutLabel];
     }
     
+    // Set up horizontal fill constraints for header and message
+    // This must happen AFTER createControlView has added subviews
+    if (!self.header.hidden) {
+        self.header.translatesAutoresizingMaskIntoConstraints = NO;
+        if (self.controlView.subviews.count > 0) {
+            NSView *inputbox = self.controlView.subviews[0];
+            // Use leading/trailing constraints with proper margins instead of centering
+            [self.header.leadingAnchor constraintEqualToAnchor:inputbox.leadingAnchor constant:20].active = YES;
+            [self.header.trailingAnchor constraintEqualToAnchor:inputbox.trailingAnchor constant:-20].active = YES;
+        } else {
+            [self.header.widthAnchor constraintEqualToConstant:300].active = YES;
+            [self.header.centerXAnchor constraintEqualToAnchor:self.panel.contentView.centerXAnchor].active = YES;
+        }
+        [self.header.heightAnchor constraintGreaterThanOrEqualToConstant:22].active = YES;
+    }
+    
+    if (!self.message.hidden) {
+        self.message.translatesAutoresizingMaskIntoConstraints = NO;
+        if (self.controlView.subviews.count > 0) {
+            NSView *inputbox = self.controlView.subviews[0];
+            // Use leading/trailing constraints with proper margins instead of centering
+            [self.message.leadingAnchor constraintEqualToAnchor:inputbox.leadingAnchor constant:20].active = YES;
+            [self.message.trailingAnchor constraintEqualToAnchor:inputbox.trailingAnchor constant:-20].active = YES;
+        } else {
+            [self.message.widthAnchor constraintEqualToConstant:300].active = YES;
+            [self.message.centerXAnchor constraintEqualToAnchor:self.panel.contentView.centerXAnchor].active = YES;
+        }
+        [self.message.heightAnchor constraintGreaterThanOrEqualToConstant:22].active = YES;
+    }
 
     if (self.button0.hidden && self.button1.hidden && self.button2.hidden) {
 //        [self.panel.contentView removeConstraints:[self.panel getConstraintsForView:self.timeoutLabel withAttribute:NSLayoutAttributeBottom]];
@@ -359,7 +388,9 @@
 #pragma mark - Header
 
 - (void) createHeader {
-    [self setLabel:self.header withText:self.options[@"header"].stringValue];
+    NSString *headerText = self.options[@"header"].stringValue;
+    
+    [self setLabel:self.header withText:headerText];
     if (self.header.hidden) {
         [self.panel removeSubview:self.header movingAttribute:NSLayoutAttributeTop to:self.message];
     }
@@ -401,6 +432,29 @@
     // Immediately remove image if not set and then return.
     if (anImage == nil) {
         self.iconView.hidden = YES;
+        
+        // Move leading constraints from icon to left edge for all views that were positioned relative to icon
+        // This allows content to shift left when icon is hidden
+        NSArray *views = @[self.header, self.message, self.controlView];
+        for (NSView *view in views) {
+            NSArray *constraints = [self.panel getConstraintsForView:view withAttribute:NSLayoutAttributeLeading];
+            for (NSLayoutConstraint *constraint in constraints) {
+                if (constraint.secondItem == self.iconView && constraint.secondAttribute == NSLayoutAttributeTrailing) {
+                    // Remove the constraint linking to the icon
+                    [self.panel.contentView removeConstraint:constraint];
+                    // Add new constraint linking to left edge
+                    NSLayoutConstraint *newConstraint = [NSLayoutConstraint constraintWithItem:view
+                                                                                     attribute:NSLayoutAttributeLeading
+                                                                                     relatedBy:NSLayoutRelationEqual
+                                                                                        toItem:self.panel.contentView
+                                                                                     attribute:NSLayoutAttributeLeading
+                                                                                    multiplier:1.0
+                                                                                      constant:20.0];
+                    [self.panel.contentView addConstraint:newConstraint];
+                }
+            }
+        }
+        
         [self.panel updateConstraintsIfNeeded];
         return;
     }
@@ -411,7 +465,7 @@
     if (originalSize.width != aSize.width || originalSize.height != aSize.height) {
         NSImage *resizedImage = [[NSImage alloc] initWithSize: aSize];
         [resizedImage lockFocus];
-        [anImage drawInRect:NSMakeRect(0, 0, aSize.width, aSize.height) fromRect:NSMakeRect(0, 0, originalSize.width, originalSize.height) operation:NSCompositeSourceOver fraction:1.0];
+        [anImage drawInRect:NSMakeRect(0, 0, aSize.width, aSize.height) fromRect:NSMakeRect(0, 0, originalSize.width, originalSize.height) operation:NSCompositingOperationSourceOver fraction:1.0];
         [resizedImage unlockFocus];
         anImage = resizedImage;
     }
@@ -426,7 +480,9 @@
 #pragma mark - Message
 
 - (void) createMessage {
-    [self setLabel:self.message withText:self.options[@"message"].stringValue];
+    NSString *messageText = self.options[@"message"].stringValue;
+    
+    [self setLabel:self.message withText:messageText];
     if (self.message.hidden) {
         [self.panel removeSubview:self.message movingAttribute:NSLayoutAttributeTop to:self.controlView];
     }
@@ -442,6 +498,22 @@
     // Return a height constraint.
     for (NSLayoutConstraint *constraint in view.constraints) {
         if (constraint.firstAttribute == NSLayoutAttributeHeight) {
+            // If the constraint is 0 but there are subviews, measure the subviews instead
+            if (constraint.constant == 0.0f && view.subviews.count > 0) {
+                // Find the tallest subview
+                float maxHeight = 0.0f;
+                for (NSView *subview in view.subviews) {
+                    if (!subview.hidden) {
+                        float subviewHeight = subview.frame.size.height;
+                        if (subviewHeight > maxHeight) {
+                            maxHeight = subviewHeight;
+                        }
+                    }
+                }
+                if (maxHeight > 0.0f) {
+                    return maxHeight;
+                }
+            }
             return constraint.constant;
         }
     }
@@ -453,13 +525,21 @@
 - (float) getMinHeight {
     float minHeight = 0.0f;
 
-    minHeight += [self getViewHeight:self.header];
-    minHeight += [self getViewHeight:self.message];
-    minHeight += [self getViewHeight:self.controlView];
-    minHeight += [self getViewHeight:self.timeoutLabel];
+    float headerHeight = [self getViewHeight:self.header];
+    minHeight += headerHeight;
+
+    float messageHeight = [self getViewHeight:self.message];
+    minHeight += messageHeight;
+
+    float controlHeight = [self getViewHeight:self.controlView];
+    minHeight += controlHeight;
+
+    float timeoutHeight = [self getViewHeight:self.timeoutLabel];
+    minHeight += timeoutHeight;
 
     if (self.options[@"buttons"].wasProvided) {
-        minHeight += [self getViewHeight:self.button0] + 10.0f;
+        float buttonHeight = [self getViewHeight:self.button0] + 10.0f;
+        minHeight += buttonHeight;
     }
 
     // Add in top constraints.
@@ -479,7 +559,11 @@
 
 - (void) updateMinSize {
     NSSize minSize = self.panel.contentMinSize;
+    
+    // Set reasonable minimum dimensions
+    minSize.width = 490.0f;  // Reasonable minimum width for dialog
     minSize.height = [self getMinHeight];
+    
     self.panel.contentMinSize = minSize;
 }
 
@@ -488,8 +572,7 @@
         self.terminal.error(@"Control panel failed to bind.", nil).exit(CDTerminalExitCodeControlFailure);
     }
 
-    // Update panel's constraints.
-    [self.panel setContentSize:NSMakeSize(self.panel.contentView.frame.size.width, self.panel.contentView.frame.size.height)];
+    // DON'T set content size yet - let Auto Layout work first
     self.panel.viewsNeedDisplay = YES;
     [self.panel updateConstraintsIfNeeded];
 
@@ -498,9 +581,18 @@
 
     [self updateMinSize];
 
-    // Resize.
+    // Let Auto Layout calculate the proper size
     NSScreen *screen = self.getScreen;
-    NSSize size = self.panel.contentView.frame.size;
+    
+    // Force Auto Layout to calculate sizes
+    [self.panel.contentView setNeedsLayout:YES];
+    [self.panel.contentView layoutSubtreeIfNeeded];
+    
+    // Ask Auto Layout what size it wants to be
+    NSSize fittingSize = [self.panel.contentView fittingSize];
+    
+    // Start with Auto Layout's calculated size
+    NSSize size = fittingSize;
 
     float width, height;
     if (self.options[@"width"].wasProvided) {
@@ -525,6 +617,11 @@
 
     // Set the new panel size.
     [self.panel setContentSize:size];
+    
+    // CRITICAL: Force Auto Layout to reposition content after resize
+    [self.panel.contentView setNeedsLayout:YES];
+    [self.panel.contentView layoutSubtreeIfNeeded];
+    [self.panel displayIfNeeded];
 
     // Determine whether or not panel should float.
     self.panel.floatingPanel = self.options[@"float"].boolValue;
@@ -577,6 +674,7 @@
 
     // Set the panel's new frame origins.
     [self.panel setFrameOrigin:NSMakePoint(left, top)];
+    
     [self.panel makeKeyAndOrderFront:nil];
 }
 
@@ -590,21 +688,21 @@
         [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(windowWillClose:) name:NSWindowWillCloseNotification object:self.panel];
     }
     else {
-        self.panel.styleMask = self.panel.styleMask^NSClosableWindowMask;
+        self.panel.styleMask = self.panel.styleMask^NSWindowStyleMaskClosable;
     }
 
     // Handle --titlebar-minimize option.
     BOOL minimize = self.options[@"titlebar-minimize"].boolValue;
     [self.panel standardWindowButton:NSWindowMiniaturizeButton].enabled = minimize;
     if (!minimize) {
-        self.panel.styleMask = self.panel.styleMask^NSMiniaturizableWindowMask;
+        self.panel.styleMask = self.panel.styleMask^NSWindowStyleMaskMiniaturizable;
     }
 
     // Handle --resize and && --titlebar-zoom options.
     BOOL resize = self.options[@"resize"].boolValue;
     [self.panel standardWindowButton:NSWindowZoomButton].enabled = resize && self.options[@"titlebar-zoom"].wasProvided;
     if (!resize) {
-        self.panel.styleMask = self.panel.styleMask^NSResizableWindowMask;
+        self.panel.styleMask = self.panel.styleMask^NSWindowStyleMaskResizable;
     }
 }
 
@@ -689,6 +787,7 @@
 }
 
 - (void) setLabel:(CDTextField *)label withText:(NSString *)text {
+    
     label.markdown.enabled = self.options[@"markdown"].boolValue;
 
     // Immediately hide label if there's nothing there.
@@ -696,39 +795,30 @@
         label.hidden = YES;
         return;
     }
-
-    // Determine the maximum height for the text based on current available width.
-    // @see https://stackoverflow.com/a/32171028/1226717
+    
+    // Set the text first
+    label.stringValue = text;
+    
+    // Calculate the height needed for the text
     float width = label.frame.size.width;
-    NSData *data = [NSKeyedArchiver archivedDataWithRootObject:label];
-    NSTextField *clone = [NSKeyedUnarchiver unarchiveObjectWithData:data];
-    NSRect rect = {NSZeroPoint, NSMakeSize(width, 0)};
-    rect = [clone alignmentRectForFrame:rect];
-    clone.preferredMaxLayoutWidth = NSWidth(rect);
-    rect.size = clone.intrinsicContentSize;
-
-    float height = [clone frameForAlignmentRect:rect].size.height;
+    
+    // Use the label's cell to calculate the required height
+    NSSize maxSize = NSMakeSize(width, CGFLOAT_MAX);
+    NSSize size = [label.cell cellSizeForBounds:NSMakeRect(0, 0, maxSize.width, maxSize.height)];
+    float height = size.height;
 
     // Update any height constraint on the label.
     for (NSLayoutConstraint *constraint in label.constraints) {
         if (constraint.firstAttribute == NSLayoutAttributeHeight) {
             if (constraint.constant != height) {
                 constraint.constant = height;
-                [label updateConstraints];
+                [label setNeedsLayout:YES];
             }
             break;
         }
     }
 
-    // Set label's new height.
-    if (label.frame.size.height != height) {
-        [label setFrameSize:NSMakeSize(label.frame.size.width, height)];
-    }
-
-    // Set the text.
-    if (![label.stringValue isEqualToString:text]) {
-        label.stringValue = text;
-    }
+    // DON'T manually set frame - let Auto Layout handle it via constraints
 
     [label displayIfNeeded];
 }
